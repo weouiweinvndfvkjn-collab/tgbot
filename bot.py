@@ -439,8 +439,9 @@ async def on_text(message: Message) -> None:
     if not items:
         await message.answer(
             "Не нашёл здесь NFT 🤔\n"
-            "Скинь страницу из бота-поиска целиком — со строками вида "
-            "«• Myth Mask #123 (https://t.me/nft/… )»."
+            "Скинь страницу из бота-поиска целиком — строки вида "
+            "«• Myth Mask #123» или «• Myth Mask #123 (https://t.me/nft/…)».\n"
+            "Если ссылки нет — соберу её сам из названия и номера."
         )
         return
 

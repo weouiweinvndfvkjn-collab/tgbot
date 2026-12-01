@@ -167,6 +167,56 @@ class ParserTest(unittest.TestCase):
         )
         self.assertIsNone(parse_items(text)[0].owner)
 
+    def test_builds_link_when_missing(self):
+        text = (
+            "Результаты поиска по установленному фильтру (19657)\n"
+            "• Myth Mask #159665\n"
+            "  Модель: 🎨Panther\n"
+            "  Владелец: @someone\n"
+            "• Golden Ram #42 (burned)\n"
+        )
+        items = parse_items(text)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].link, "https://t.me/nft/MythMask-159665")
+        self.assertEqual(items[0].owner, "someone")
+        self.assertEqual(
+            items[0].display,
+            "• Myth Mask #159665 (https://t.me/nft/MythMask-159665) @someone",
+        )
+        self.assertEqual(items[1].link, "https://t.me/nft/GoldenRam-42")
+        self.assertTrue(items[1].burned)
+
+    def test_builds_link_without_bullet_on_page(self):
+        text = (
+            "Результаты поиска (10)\n"
+            "Myth Mask #159665\n"
+            "Владелец: @someone\n"
+        )
+        items = parse_items(text)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].owner, "someone")
+
+    def test_random_text_is_not_parsed(self):
+        self.assertEqual(parse_items("Скидка #123 на всё"), [])
+        self.assertEqual(parse_items("просто текст #456"), [])
+        self.assertEqual(parse_items("смотри • Item #789"), [])
+        self.assertEqual(parse_items("продам Myth Mask #159665 дёшево"), [])
+
+    def test_bare_item_line(self):
+        items = parse_items("Myth Mask #159665")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].link, "https://t.me/nft/MythMask-159665")
+        self.assertEqual(
+            items[0].display,
+            "• Myth Mask #159665 (https://t.me/nft/MythMask-159665)",
+        )
+
+    def test_apostrophe_name_link(self):
+        items = parse_items("• Durov's Cap #7\n  Владелец: @durov\n")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].link, "https://t.me/nft/DurovsCap-7")
+        self.assertEqual(items[0].owner, "durov")
+
 
 class BlacklistNameTest(unittest.TestCase):
     def test_normalize(self):

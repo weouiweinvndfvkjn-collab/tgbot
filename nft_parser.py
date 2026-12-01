@@ -10,10 +10,15 @@ from dataclasses import dataclass
 BULLET_RE = re.compile(r"^\s*[•·●∙▪▫‣⁃\-*]\s+(?P<body>.+)$")
 ITEM_RE = re.compile(
     r"^(?P<name>.+?)\s*#(?P<number>\d+)\s*"
-    r"\((?P<link>https?://t\.me/nft/[^)\s]+)\)(?P<rest>.*)$",
+    r"(?:\((?P<link>https?://t\.me/nft/[^)\s]+)\))?\s*(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+PAGE_MARKER_RE = re.compile(
+    r"Результаты поиска|Владелец\s*[:：]|Модель\s*[:：]|Узор\s*[:：]",
     re.IGNORECASE,
 )
 OWNER_RE = re.compile(r"^\s*Владелец\s*[:\-]\s*(?P<value>.+?)\s*$", re.IGNORECASE)
+BARE_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9 .'’&+\-]*$")
 BURNED_RE = re.compile(r"\(\s*burned\s*\)|🔥", re.IGNORECASE)
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 AT_RE = re.compile(r"@([A-Za-z0-9_]{3,32})")
@@ -80,10 +85,19 @@ def _extract_username(value: str) -> str | None:
     return None
 
 
+def build_nft_link(name: str, number: str) -> str:
+    """Собирает ссылку из названия и номера: Myth Mask #159665 → .../MythMask-159665."""
+    slug = re.sub(r"[^0-9A-Za-z]", "", name or "")
+    if not slug:
+        return ""
+    return f"https://t.me/nft/{slug}-{number}"
+
+
 def parse_items(text: str) -> list[NftItem]:
     """Возвращает все NFT из текста (одна или несколько страниц подряд)."""
     items: list[NftItem] = []
     current: NftItem | None = None
+    page_like = bool(PAGE_MARKER_RE.search(text or ""))
 
     for raw_line in (text or "").splitlines():
         line = raw_line.strip()
@@ -97,14 +111,34 @@ def parse_items(text: str) -> list[NftItem]:
 
         match = ITEM_RE.match(body)
         if match:
+            name = match.group("name").strip()
+            has_link = bool(match.group("link"))
+            # Без ссылки и без «•» строку принимаем, только если это похоже
+            # на чистое название подарка: «Myth Mask #159665».
+            bare_item = bool(BARE_NAME_RE.match(name)) and len(name) <= 64
+            if not (bullet or has_link or page_like or bare_item):
+                match = None
+
+        if match:
+            number = match.group("number")
+            link = (match.group("link") or "").strip() or build_nft_link(name, number)
+            if not link:
+                continue
+
+            rest = match.group("rest") or ""
             if current is not None:
                 items.append(current)
             current = NftItem(
-                name=match.group("name").strip(),
-                number=match.group("number"),
-                link=match.group("link").strip(),
-                burned=bool(BURNED_RE.search(match.group("rest") or "")),
+                name=name,
+                number=number,
+                link=link,
+                burned=bool(BURNED_RE.search(rest)),
             )
+
+            # Владелец может быть и в той же строке: «#123 ... Владелец: @user»
+            inline_owner = re.search(r"Владелец\s*[:\-]\s*(.+)$", rest, re.IGNORECASE)
+            if inline_owner:
+                current.owner = _extract_username(inline_owner.group(1))
             continue
 
         # Строки, не относящиеся ни к одному предмету, игнорируем.
