@@ -116,6 +116,38 @@ class SyncTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await disabled.push())
         self.assertIsNone(await disabled.pull())
 
+    async def test_push_refuses_to_wipe_remote(self):
+        empty = Blacklist(self.dir / "empty.txt")
+        other = GithubSync(
+            empty,
+            repo="owner/repo",
+            token="token",
+            state_path=self.dir / "state2",
+        )
+        other._fetch = self.sync._fetch  # type: ignore[method-assign]
+        other._http = self.sync._http  # type: ignore[method-assign]
+        self.remote = (self.blacklist.render(), "sha")
+
+        ok = await other.push("test")
+        self.assertFalse(ok)
+        self.assertEqual(self.session.puts, [])
+
+    async def test_initial_sync_restores_empty_local(self):
+        empty = Blacklist(self.dir / "empty2.txt")
+        other = GithubSync(
+            empty,
+            repo="owner/repo",
+            token="token",
+            state_path=self.dir / "state3",
+        )
+        other._fetch = self.sync._fetch  # type: ignore[method-assign]
+        other._http = self.sync._http  # type: ignore[method-assign]
+        self.remote = (self.blacklist.render(), "sha")
+
+        await other.initial_sync()
+        self.assertEqual(len(empty), 2)
+        self.assertEqual(self.session.puts, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

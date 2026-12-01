@@ -127,6 +127,15 @@ class GithubSync:
         for attempt in (1, 2):
             try:
                 remote_text, sha = await self._fetch()
+                remote_names = parse_names(remote_text or "")
+                if not self.blacklist and remote_names:
+                    # Защита от случайного затирания списка пустым файлом
+                    # (например, бот запущен в папке без data/blacklist.txt).
+                    self.log.warning(
+                        "GitHub: локальный список пустой, а в репозитории %d ников — отправку отменяю",
+                        len(remote_names),
+                    )
+                    return False
                 if remote_text == content:
                     self._last = content
                     self._pending = False
@@ -215,6 +224,13 @@ class GithubSync:
             return
 
         async with self.lock:
+            if not self.blacklist:
+                # Локальный файл пустой (свежий клон, другая папка) —
+                # сначала пробуем восстановить список из GitHub.
+                if await self.pull() is None:
+                    await self.push("Начальная синхронизация чёрного списка")
+                return
+
             content = self.blacklist.render()
             state = self._read_state()
             if state and state == self._digest(content):
