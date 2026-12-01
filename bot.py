@@ -439,6 +439,11 @@ async def cmd_id(message: Message) -> None:
 async def on_text(message: Message) -> None:
     items = parse_items(message.text or "")
     if not items:
+        logger.info(
+            "Не распознал страницу (%d символов): %r",
+            len(message.text or ""),
+            (message.text or "")[:300],
+        )
         await message.answer(
             "Не нашёл здесь NFT 🤔\n"
             "Скинь страницу из бота-поиска целиком — строки вида "
