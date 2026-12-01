@@ -58,6 +58,7 @@ except ValueError:
 
 PER_PAGE = 15          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
+VERSION = "1.2"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -417,6 +418,7 @@ async def cmd_stats(message: Message) -> None:
         f"🚫 ЧС: <b>{len(blacklist)}</b>\n"
         f"📄 Файл: <code>{html.escape(str(BLACKLIST_PATH))}</code>\n"
         f"☁️ GitHub: <code>{html.escape(sync.status())}</code>\n"
+        f"🧩 Версия: <b>{VERSION}</b>\n"
         f"📥 В текущем поиске: <b>{len(session.items) if session else 0}</b> NFT"
     )
 
@@ -584,6 +586,7 @@ async def main() -> None:
 
     count = blacklist.load()
     logger.info("Чёрный список: %s (%d записей)", BLACKLIST_PATH, count)
+    logger.info("Версия парсера: %s", VERSION)
     if sync.enabled:
         logger.info("GitHub: %s", sync.status())
         await sync.initial_sync()

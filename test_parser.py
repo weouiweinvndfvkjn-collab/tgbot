@@ -217,6 +217,24 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(items[0].link, "https://t.me/nft/DurovsCap-7")
         self.assertEqual(items[0].owner, "durov")
 
+    def test_emoji_and_number_sign(self):
+        items = parse_items("🎁 Myth Mask №159665\n🎁 Golden Ram #42")
+        self.assertEqual([item.link for item in items], [
+            "https://t.me/nft/MythMask-159665",
+            "https://t.me/nft/GoldenRam-42",
+        ])
+        self.assertEqual([item.name for item in items], ["Myth Mask", "Golden Ram"])
+
+    def test_nbsp_and_zero_width(self):
+        items = parse_items("Myth\u00a0Mask\u200b #159665")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].link, "https://t.me/nft/MythMask-159665")
+
+    def test_fallback_with_inner_emoji(self):
+        items = parse_items("Myth 🎁 Mask #159665")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].link, "https://t.me/nft/MythMask-159665")
+
 
 class BlacklistNameTest(unittest.TestCase):
     def test_normalize(self):
