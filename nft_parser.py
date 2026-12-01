@@ -61,10 +61,26 @@ class FilterStats:
     burned: int = 0
     no_owner: int = 0
     blacklisted: int = 0
+    duplicate_owners: int = 0
 
     @property
     def kept(self) -> int:
-        return self.unique - self.burned - self.no_owner - self.blacklisted
+        return self.unique - self.burned - self.no_owner - self.blacklisted - self.duplicate_owners
+
+
+def collect_owners(items: list[NftItem]) -> list[str]:
+    """Уникальные владельцы в порядке появления (без учёта регистра)."""
+    seen: set[str] = set()
+    owners: list[str] = []
+    for item in items:
+        if not item.owner:
+            continue
+        key = item.owner.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        owners.append(item.owner)
+    return owners
 
 
 def _extract_username(value: str) -> str | None:
@@ -258,6 +274,7 @@ def filter_items(items: list[NftItem], blacklist: object) -> tuple[list[NftItem]
     stats.duplicates = stats.total - stats.unique
 
     kept: list[NftItem] = []
+    seen_owners: set[str] = set()
     for item in unique:
         if item.burned:
             stats.burned += 1
@@ -268,5 +285,11 @@ def filter_items(items: list[NftItem], blacklist: object) -> tuple[list[NftItem]
         if item.owner in blacklist:  # type: ignore[operator]
             stats.blacklisted += 1
             continue
+        owner_key = item.owner.casefold()
+        if owner_key in seen_owners:
+            # Один и тот же владелец показывается только один раз.
+            stats.duplicate_owners += 1
+            continue
+        seen_owners.add(owner_key)
         kept.append(item)
     return kept, stats

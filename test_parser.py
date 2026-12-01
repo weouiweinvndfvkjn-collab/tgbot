@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 from blacklist import normalize_username
-from nft_parser import filter_items, parse_items
+from nft_parser import collect_owners, filter_items, parse_items
 
 SAMPLE_PAGE = """Результаты поиска по установленному фильтру (19657)
 Модели: Bitcoinicle, Fatality, Golden Ram + 131 (Myth Mask)
@@ -146,6 +146,32 @@ class ParserTest(unittest.TestCase):
         kept, stats = filter_items(items, FakeBlacklist({"VvToPe4"}))
         self.assertEqual(stats.blacklisted, 1)
         self.assertNotIn("76946", {item.number for item in kept})
+
+    def test_one_line_per_owner(self):
+        text = (
+            "• Myth Mask #1 (https://t.me/nft/MythMask-1)\n"
+            "  Владелец: @same_user\n"
+            "• Myth Mask #2 (https://t.me/nft/MythMask-2)\n"
+            "  Владелец: @SAME_USER\n"
+            "• Myth Mask #3 (https://t.me/nft/MythMask-3)\n"
+            "  Владелец: @other_user\n"
+        )
+        kept, stats = filter_items(parse_items(text), FakeBlacklist())
+        self.assertEqual([item.owner for item in kept], ["same_user", "other_user"])
+        self.assertEqual(stats.duplicate_owners, 1)
+
+    def test_collect_owners_unique(self):
+        text = (
+            "• Myth Mask #1 (https://t.me/nft/MythMask-1)\n"
+            "  Владелец: @same_user\n"
+            "• Myth Mask #2 (https://t.me/nft/MythMask-2)\n"
+            "  Владелец: @SAME_USER\n"
+            "• Myth Mask #3 (https://t.me/nft/MythMask-3)\n"
+            "  Владелец: @other_user\n"
+        )
+        self.assertEqual(
+            collect_owners(parse_items(text)), ["same_user", "other_user"]
+        )
 
     def test_two_pages_in_one_text(self):
         text = SAMPLE_PAGE + "\n" + SAMPLE_PAGE.replace("76939", "76000")

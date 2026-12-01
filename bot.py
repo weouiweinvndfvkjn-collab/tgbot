@@ -29,7 +29,7 @@ from dotenv import load_dotenv
 
 from blacklist import Blacklist, normalize_username
 from github_sync import GithubSync
-from nft_parser import NftItem, filter_items, parse_items
+from nft_parser import NftItem, collect_owners, filter_items, parse_items
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env", encoding="utf-8")
@@ -58,7 +58,7 @@ except ValueError:
 
 PER_PAGE = 15          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.2"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.3"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -90,6 +90,8 @@ class UserSession:
     results: list[NftItem] = field(default_factory=list)
     stats: object | None = None
     page: int = 0
+    new_added: int = 0
+    push_failed: bool = False
     status_message: Message | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -132,6 +134,10 @@ START_TEXT = (
     "2. Когда закончишь — нажми «✅ Готово».\n"
     "3. Получишь только тех, кого нет в ЧС: по 15 строк на страницу, "
     "листай стрелками ◀️ ▶️.\n\n"
+    "Важно: каждый новый владелец показывается один раз и сразу "
+    "попадает в чёрный список — в следующий раз он уже не появится.\n"
+    "Один и тот же пользователь выводится одной строкой, даже если "
+    "у него несколько NFT.\n\n"
     "Команды:\n"
     "/add @user1 @user2 — добавить в чёрный список\n"
     "/del @user — убрать из чёрного списка\n"
@@ -178,7 +184,7 @@ def results_view(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
     stats = session.stats
     lines = [
         "✅ <b>Готово</b>",
-        f"Осталось: <b>{total}</b> · страница <b>{session.page + 1}/{pages}</b>",
+        f"Найдено: <b>{total}</b> · страница <b>{session.page + 1}/{pages}</b>",
     ]
     if stats is not None:
         lines.append(
@@ -188,6 +194,10 @@ def results_view(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
                 getattr(stats, "no_owner", 0),
             )
         )
+    if session.new_added:
+        lines.append(f"🆕 Добавлено в ЧС: <b>{session.new_added}</b>")
+    if session.push_failed:
+        lines.append("⚠️ GitHub не обновился, список сохранён локально")
     lines.append("")
     lines.extend(html.escape(item.display) for item in chunk)
 
@@ -226,10 +236,23 @@ def empty_results_view(session: UserSession) -> tuple[str, InlineKeyboardMarkup]
     return text, keyboard
 
 
-def build_results(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
-    """Пересчитывает фильтр и возвращает первую страницу выдачи."""
+async def prepare_results(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
+    """Фильтрует, добавляет новых владельцев в ЧС и отдаёт первую страницу выдачи."""
     session.results, session.stats = filter_items(list(session.items.values()), blacklist)
     session.page = 0
+    session.new_added = 0
+    session.push_failed = False
+
+    owners = collect_owners(session.results)
+    if owners:
+        if sync.enabled:
+            async with sync.lock:
+                added, _ = await blacklist.add(owners)
+                session.push_failed = not await sync.push()
+        else:
+            added, _ = await blacklist.add(owners)
+        session.new_added = len(added)
+
     if not session.results:
         return empty_results_view(session)
     return results_view(session)
@@ -252,7 +275,7 @@ async def cmd_done(message: Message) -> None:
         await message.answer("Сначала отправь хотя бы одну страницу с NFT.")
         return
     session.status_message = None
-    text, keyboard = build_results(session)
+    text, keyboard = await prepare_results(session)
     await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
 
@@ -499,7 +522,7 @@ async def on_done(callback: CallbackQuery) -> None:
         await callback.answer("Сначала отправь страницы с NFT.", show_alert=True)
         return
 
-    text, keyboard = build_results(session)
+    text, keyboard = await prepare_results(session)
     session.status_message = None
     try:
         await callback.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
