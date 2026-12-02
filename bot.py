@@ -78,7 +78,7 @@ except ValueError:
 
 PER_PAGE = 10          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.5"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.6"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -521,10 +521,12 @@ async def cmd_pull(message: Message) -> None:
         )
         return
     async with sync.lock:
-        pushed = await sync.push()
-        changed = await sync.pull() if pushed else None
+        changed = await sync.pull()
     if changed is None:
-        await message.answer("⚠️ Не получилось забрать список с GitHub.")
+        await message.answer(
+            "⚠️ Не получилось забрать список с GitHub.\n"
+            "Если есть неотправленные изменения — сначала выполни /sync."
+        )
     elif changed:
         await message.answer(f"✅ Подтянуто с GitHub. Теперь в ЧС <b>{len(blacklist)}</b> записей.")
     else:
