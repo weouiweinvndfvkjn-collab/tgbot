@@ -63,7 +63,7 @@ except ValueError:
 
 PER_PAGE = 10          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.7"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.8"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -458,20 +458,23 @@ async def cmd_blacklist(message: Message) -> None:
         await message.answer(
             f"🚫 В чёрном списке: <b>{len(blacklist)}</b> пользователей.\n"
             f"📄 Файл: <code>{html.escape(str(BLACKLIST_PATH))}</code>\n\n"
-            "Для поиска: <code>/bl часть_ника</code>"
+            "Для поиска: <code>/bl часть_ника</code>",
+            parse_mode="HTML",
         )
         return
 
     total = blacklist.count(query)
     found = blacklist.search(query, limit=30)
     if not total:
-        await message.answer(f"По запросу «{html.escape(query)}» никого нет.")
+        await message.answer(
+            f"По запросу «{html.escape(query)}» никого нет.", parse_mode="HTML"
+        )
         return
     shown = "\n".join(f"• @{html.escape(name)}" for name in found)
     text = f"🔎 Найдено: <b>{total}</b>\n{shown}"
     if total > len(found):
         text += f"\n… и ещё {total - len(found)}"
-    await message.answer(text)
+    await message.answer(text, parse_mode="HTML")
 
 
 @router.message(Command("reload"))
@@ -487,7 +490,7 @@ async def cmd_reload(message: Message) -> None:
     text = f"🔄 Локальный файл перечитан: <b>{count}</b> записей."
     if not pushed:
         text += "\n⚠️ Отправить на GitHub не получилось."
-    await message.answer(text)
+    await message.answer(text, parse_mode="HTML")
 
 
 @router.message(Command("sync"))
@@ -495,13 +498,17 @@ async def cmd_sync(message: Message) -> None:
     if not sync.enabled:
         await message.answer(
             "Синхронизация с GitHub не настроена.\n"
-            "Добавь в .env <code>GITHUB_REPO</code> и <code>GITHUB_TOKEN</code>."
+            "Добавь в .env <code>GITHUB_REPO</code> и <code>GITHUB_TOKEN</code>.",
+            parse_mode="HTML",
         )
         return
     async with sync.lock:
         pushed = await sync.push("Обновление чёрного списка из бота")
     if pushed:
-        await message.answer(f"☁️ Отправлено на GitHub: <b>{len(blacklist)}</b> записей.")
+        await message.answer(
+            f"☁️ Отправлено на GitHub: <b>{len(blacklist)}</b> записей.",
+            parse_mode="HTML",
+        )
     else:
         await message.answer("⚠️ Не получилось отправить. Проверь токен и интернет.")
 
@@ -511,7 +518,8 @@ async def cmd_pull(message: Message) -> None:
     if not sync.enabled:
         await message.answer(
             "Синхронизация с GitHub не настроена.\n"
-            "Добавь в .env <code>GITHUB_REPO</code> и <code>GITHUB_TOKEN</code>."
+            "Добавь в .env <code>GITHUB_REPO</code> и <code>GITHUB_TOKEN</code>.",
+            parse_mode="HTML",
         )
         return
     async with sync.lock:
@@ -522,9 +530,15 @@ async def cmd_pull(message: Message) -> None:
             "Если есть неотправленные изменения — сначала выполни /sync."
         )
     elif changed:
-        await message.answer(f"✅ Подтянуто с GitHub. Теперь в ЧС <b>{len(blacklist)}</b> записей.")
+        await message.answer(
+            f"✅ Подтянуто с GitHub. Теперь в ЧС <b>{len(blacklist)}</b> записей.",
+            parse_mode="HTML",
+        )
     else:
-        await message.answer(f"🔄 Изменений нет, в ЧС <b>{len(blacklist)}</b> записей.")
+        await message.answer(
+            f"🔄 Изменений нет, в ЧС <b>{len(blacklist)}</b> записей.",
+            parse_mode="HTML",
+        )
 
 
 @router.message(Command("stats"))
@@ -535,7 +549,8 @@ async def cmd_stats(message: Message) -> None:
         f"📄 Файл: <code>{html.escape(str(BLACKLIST_PATH))}</code>\n"
         f"☁️ GitHub: <code>{html.escape(sync.status())}</code>\n"
         f"🧩 Версия: <b>{VERSION}</b>\n"
-        f"📥 В текущем поиске: <b>{len(session.items) if session else 0}</b> NFT"
+        f"📥 В текущем поиске: <b>{len(session.items) if session else 0}</b> NFT",
+        parse_mode="HTML",
     )
 
 
@@ -543,7 +558,8 @@ async def cmd_stats(message: Message) -> None:
 async def cmd_id(message: Message) -> None:
     await message.answer(
         f"👤 Твой ID: <code>{message.from_user.id}</code>\n"
-        f"💬 ID чата: <code>{message.chat.id}</code>"
+        f"💬 ID чата: <code>{message.chat.id}</code>",
+        parse_mode="HTML",
     )
 
 
