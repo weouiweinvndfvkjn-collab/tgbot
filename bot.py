@@ -63,12 +63,15 @@ except ValueError:
 
 PER_PAGE = 10          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.8"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.9"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-8s | %(name)s | %(message)s",
 )
+# aiogram пишет строку на каждое обновление — на хостинге с малым диском
+# это быстро раздувает лог контейнера.
+logging.getLogger("aiogram.event").setLevel(logging.WARNING)
 logger = logging.getLogger("nft-filter-bot")
 
 blacklist = Blacklist(BLACKLIST_PATH)
