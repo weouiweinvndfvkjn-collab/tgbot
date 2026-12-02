@@ -30,6 +30,7 @@ from dotenv import load_dotenv
 from blacklist import Blacklist, normalize_username
 from github_sync import GithubSync
 from links import MAX_MESSAGE_LEN, build_chat_url
+from messages import MessageStore
 from nft_parser import NftItem, collect_owners, filter_items, parse_items
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -47,24 +48,8 @@ BLACKLIST_PATH = Path(_blacklist_env) if _blacklist_env else BASE_DIR / "data" /
 if not BLACKLIST_PATH.is_absolute():
     BLACKLIST_PATH = BASE_DIR / BLACKLIST_PATH
 
-MESSAGE_PATH = BASE_DIR / "data" / "message.txt"
-
-
-def load_message() -> str:
-    try:
-        return MESSAGE_PATH.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
-
-
-async def save_message(text: str) -> None:
-    MESSAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = MESSAGE_PATH.with_name(MESSAGE_PATH.name + ".tmp")
-    await asyncio.to_thread(tmp_path.write_text, text, encoding="utf-8")
-    await asyncio.to_thread(os.replace, tmp_path, MESSAGE_PATH)
-
-
-MESSAGE_TEXT = load_message()
+MESSAGE_PATH = BASE_DIR / "data" / "messages.json"
+MESSAGES = MessageStore(MESSAGE_PATH, legacy_path=BASE_DIR / "data" / "message.txt")
 
 # --- GitHub: зеркало чёрного списка ---
 GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip()
@@ -78,7 +63,7 @@ except ValueError:
 
 PER_PAGE = 10          # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.6"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.7"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -104,6 +89,7 @@ SESSIONS: dict[int, "UserSession"] = {}
 class UserSession:
     """Накопленные страницы одного пользователя."""
 
+    user_id: int = 0
     items: dict[str, NftItem] = field(default_factory=dict)
     pages: int = 0
     duplicates: int = 0
@@ -119,7 +105,7 @@ class UserSession:
 def get_session(user_id: int) -> UserSession:
     session = SESSIONS.get(user_id)
     if session is None:
-        session = SESSIONS[user_id] = UserSession()
+        session = SESSIONS[user_id] = UserSession(user_id=user_id)
     return session
 
 
@@ -161,7 +147,7 @@ START_TEXT = (
     "Один и тот же пользователь выводится одной строкой, даже если "
     "у него несколько NFT.\n\n"
     "Команды:\n"
-    "/msg текст — задать сообщение для кнопок «✉️ @user»\n"
+    "/msg текст — задать сообщение для кнопок «✉️ @user» (у каждого своё)\n"
     "/msg — показать текущее сообщение, /msg сброс — очистить\n"
     "/add @user1 @user2 — добавить в чёрный список\n"
     "/del @user — убрать из чёрного списка\n"
@@ -226,12 +212,17 @@ def results_view(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
     lines.extend(html.escape(item.display) for item in chunk)
 
     rows: list[list[InlineKeyboardButton]] = []
+    message_text = MESSAGES.get(session.user_id)
     for item in chunk:
         if not item.owner:
             continue
-        label = f"✉️ @{item.owner}" if MESSAGE_TEXT else f"👤 @{item.owner}"
+        label = f"✉️ @{item.owner}" if message_text else f"👤 @{item.owner}"
         rows.append(
-            [InlineKeyboardButton(text=label, url=build_chat_url(item.owner, MESSAGE_TEXT))]
+            [
+                InlineKeyboardButton(
+                    text=label, url=build_chat_url(item.owner, message_text)
+                )
+            ]
         )
 
     rows.append(
@@ -304,24 +295,27 @@ async def cmd_start(message: Message) -> None:
 
 @router.message(Command("msg"))
 async def cmd_msg(message: Message) -> None:
-    """Задаёт текст, который подставляется в кнопки-ссылки на владельцев."""
-    global MESSAGE_TEXT
+    """Задаёт текст для кнопок-ссылок. У каждого пользователя свой."""
+    user_id = message.from_user.id
+    current = MESSAGES.get(user_id)
 
     parts = (message.text or "").split(maxsplit=1)
     raw = parts[1].strip() if len(parts) > 1 else ""
 
     if not raw:
-        if MESSAGE_TEXT:
+        if current:
+            source = " (общее, пока не задал своё)" if MESSAGES.is_default(user_id) else ""
             await message.answer(
-                "💬 Текущее сообщение:\n"
-                f"<blockquote>{html.escape(MESSAGE_TEXT)}</blockquote>\n\n"
+                f"💬 Твоё сообщение{source}:\n"
+                f"<blockquote>{html.escape(current)}</blockquote>\n\n"
                 "Изменить: <code>/msg Новый текст</code>\n"
                 "Очистить: <code>/msg сброс</code>",
                 parse_mode="HTML",
             )
         else:
             await message.answer(
-                "💬 Сообщение пока не задано.\n"
+                "💬 Сообщение пока не задано — у тебя оно своё, "
+                "у других пользователей бота своё.\n"
                 "Задай его так:\n"
                 "<code>/msg Привет! Хочу купить ваш NFT</code>",
                 parse_mode="HTML",
@@ -329,10 +323,10 @@ async def cmd_msg(message: Message) -> None:
         return
 
     if raw.casefold() in {"сброс", "reset", "clear", "удалить", "-"}:
-        MESSAGE_TEXT = ""
-        await save_message("")
+        MESSAGES.clear(user_id)
+        await MESSAGES.save()
         await message.answer(
-            "🗑 Сообщение очищено. Кнопки будут просто открывать чат владельца."
+            "🗑 Твоё сообщение очищено. Кнопки будут просто открывать чат владельца."
         )
         return
 
@@ -354,12 +348,12 @@ async def cmd_msg(message: Message) -> None:
         )
         return
 
-    MESSAGE_TEXT = raw
-    await save_message(raw)
+    MESSAGES.set(user_id, raw)
+    await MESSAGES.save()
     await message.answer(
-        f"✅ Сообщение сохранено (<b>{len(raw)}</b> символов).\n"
-        "Теперь на странице выдачи будут кнопки «✉️ @user» "
-        "с этим текстом.\n\n"
+        f"✅ Твоё сообщение сохранено (<b>{len(raw)}</b> символов).\n"
+        "Оно подставится только в твои кнопки «✉️ @user», "
+        "другим пользователям бота оно не помешает.\n\n"
         f"<blockquote>{html.escape(raw)}</blockquote>",
         parse_mode="HTML",
     )
