@@ -4,3 +4,4 @@ __pycache__/
 *.pyc
 data/*.tmp
 data/.sync_state
+data/message.txt

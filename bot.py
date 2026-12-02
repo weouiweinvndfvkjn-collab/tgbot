@@ -29,6 +29,7 @@ from dotenv import load_dotenv
 
 from blacklist import Blacklist, normalize_username
 from github_sync import GithubSync
+from links import MAX_MESSAGE_LEN, build_chat_url
 from nft_parser import NftItem, collect_owners, filter_items, parse_items
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -46,6 +47,25 @@ BLACKLIST_PATH = Path(_blacklist_env) if _blacklist_env else BASE_DIR / "data" /
 if not BLACKLIST_PATH.is_absolute():
     BLACKLIST_PATH = BASE_DIR / BLACKLIST_PATH
 
+MESSAGE_PATH = BASE_DIR / "data" / "message.txt"
+
+
+def load_message() -> str:
+    try:
+        return MESSAGE_PATH.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+async def save_message(text: str) -> None:
+    MESSAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = MESSAGE_PATH.with_name(MESSAGE_PATH.name + ".tmp")
+    await asyncio.to_thread(tmp_path.write_text, text, encoding="utf-8")
+    await asyncio.to_thread(os.replace, tmp_path, MESSAGE_PATH)
+
+
+MESSAGE_TEXT = load_message()
+
 # --- GitHub: зеркало чёрного списка ---
 GITHUB_REPO = os.getenv("GITHUB_REPO", "").strip()
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
@@ -56,9 +76,9 @@ try:
 except ValueError:
     SYNC_PULL_SECONDS = 300
 
-PER_PAGE = 15          # строк на одной странице выдачи
+PER_PAGE = 5           # строк на одной странице выдачи
 CHUNK_LIMIT = 3500     # запас под лимит Telegram в 4096 символов
-VERSION = "1.3"        # показывается в /stats — так видно, что запущена новая версия
+VERSION = "1.4"        # показывается в /stats — так видно, что запущена новая версия
 
 logging.basicConfig(
     level=logging.INFO,
@@ -132,13 +152,17 @@ START_TEXT = (
     "1. Отправь мне одну или несколько страниц из бота-поиска "
     "(можно кидать много сообщений подряд).\n"
     "2. Когда закончишь — нажми «✅ Готово».\n"
-    "3. Получишь только тех, кого нет в ЧС: по 15 строк на страницу, "
-    "листай стрелками ◀️ ▶️.\n\n"
+    "3. Получишь только тех, кого нет в ЧС: по 5 строк на страницу, "
+    "листай стрелками ◀️ ▶️.\n"
+    "Под каждым владельцем — кнопка «✉️ @user»: она открывает чат "
+    "с уже готовым текстом сообщения.\n\n"
     "Важно: каждый новый владелец показывается один раз и сразу "
     "попадает в чёрный список — в следующий раз он уже не появится.\n"
     "Один и тот же пользователь выводится одной строкой, даже если "
     "у него несколько NFT.\n\n"
     "Команды:\n"
+    "/msg текст — задать сообщение для кнопок «✉️ @user»\n"
+    "/msg — показать текущее сообщение, /msg сброс — очистить\n"
     "/add @user1 @user2 — добавить в чёрный список\n"
     "/del @user — убрать из чёрного списка\n"
     "/check @user — проверить, есть ли в ЧС\n"
@@ -201,19 +225,29 @@ def results_view(session: UserSession) -> tuple[str, InlineKeyboardMarkup]:
     lines.append("")
     lines.extend(html.escape(item.display) for item in chunk)
 
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="◀️", callback_data="pg:prev"),
-                InlineKeyboardButton(text=f"{session.page + 1}/{pages}", callback_data="noop"),
-                InlineKeyboardButton(text="▶️", callback_data="pg:next"),
-            ],
-            [
-                InlineKeyboardButton(text="📋 Весь список", callback_data="all"),
-                InlineKeyboardButton(text="🆕 Новый поиск", callback_data="reset"),
-            ],
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in chunk:
+        if not item.owner:
+            continue
+        label = f"✉️ @{item.owner}" if MESSAGE_TEXT else f"👤 @{item.owner}"
+        rows.append(
+            [InlineKeyboardButton(text=label, url=build_chat_url(item.owner, MESSAGE_TEXT))]
+        )
+
+    rows.append(
+        [
+            InlineKeyboardButton(text="◀️", callback_data="pg:prev"),
+            InlineKeyboardButton(text=f"{session.page + 1}/{pages}", callback_data="noop"),
+            InlineKeyboardButton(text="▶️", callback_data="pg:next"),
         ]
     )
+    rows.append(
+        [
+            InlineKeyboardButton(text="📋 Весь список", callback_data="all"),
+            InlineKeyboardButton(text="🆕 Новый поиск", callback_data="reset"),
+        ]
+    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=rows)
     return "\n".join(lines), keyboard
 
 
@@ -266,6 +300,69 @@ async def prepare_results(session: UserSession) -> tuple[str, InlineKeyboardMark
 @router.message(Command("help"))
 async def cmd_start(message: Message) -> None:
     await message.answer(START_TEXT)
+
+
+@router.message(Command("msg"))
+async def cmd_msg(message: Message) -> None:
+    """Задаёт текст, который подставляется в кнопки-ссылки на владельцев."""
+    global MESSAGE_TEXT
+
+    parts = (message.text or "").split(maxsplit=1)
+    raw = parts[1].strip() if len(parts) > 1 else ""
+
+    if not raw:
+        if MESSAGE_TEXT:
+            await message.answer(
+                "💬 Текущее сообщение:\n"
+                f"<blockquote>{html.escape(MESSAGE_TEXT)}</blockquote>\n\n"
+                "Изменить: <code>/msg Новый текст</code>\n"
+                "Очистить: <code>/msg сброс</code>",
+                parse_mode="HTML",
+            )
+        else:
+            await message.answer(
+                "💬 Сообщение пока не задано.\n"
+                "Задай его так:\n"
+                "<code>/msg Привет! Хочу купить ваш NFT</code>",
+                parse_mode="HTML",
+            )
+        return
+
+    if raw.casefold() in {"сброс", "reset", "clear", "удалить", "-"}:
+        MESSAGE_TEXT = ""
+        await save_message("")
+        await message.answer(
+            "🗑 Сообщение очищено. Кнопки будут просто открывать чат владельца."
+        )
+        return
+
+    if len(raw) > MAX_MESSAGE_LEN:
+        await message.answer(
+            f"Слишком длинное сообщение: <b>{len(raw)}</b> символов, "
+            f"а максимум — <b>{MAX_MESSAGE_LEN}</b>.\n"
+            "Telegram ограничивает длину ссылки, поэтому текст приходится "
+            "делать короче.",
+            parse_mode="HTML",
+        )
+        return
+
+    url = build_chat_url("username", raw)
+    if len(url) > 4000:
+        await message.answer(
+            "Сообщение слишком длинное для ссылки Telegram. "
+            "Сократи его и попробуй снова."
+        )
+        return
+
+    MESSAGE_TEXT = raw
+    await save_message(raw)
+    await message.answer(
+        f"✅ Сообщение сохранено (<b>{len(raw)}</b> символов).\n"
+        "Теперь на странице выдачи будут кнопки «✉️ @user» "
+        "с этим текстом.\n\n"
+        f"<blockquote>{html.escape(raw)}</blockquote>",
+        parse_mode="HTML",
+    )
 
 
 @router.message(Command("done"))
@@ -633,6 +730,7 @@ async def main() -> None:
         await bot.set_my_commands(
             [
                 BotCommand(command="start", description="Инструкция"),
+                BotCommand(command="msg", description="Текст для кнопок-ссылок"),
                 BotCommand(command="add", description="Добавить в ЧС"),
                 BotCommand(command="del", description="Убрать из ЧС"),
                 BotCommand(command="check", description="Проверить ЧС"),
